@@ -300,7 +300,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
     public SkseConfigAuditData SkseConfigAudit() => _assetLayers.SkseConfigAudit();
     public NativePairingAuditData NativePairingAudit() => _assetLayers.NativePairingAudit();
     public SkyPatcherLayerData SkyPatcherLayer() => _assetLayers.SkyPatcherLayer();
-    public T SkyPatcherLayer<T>(Func<SkyPatcherLayerData, T> use) => _assetLayers.SkyPatcherLayer(use);
+    public T SkyPatcherLayer<T>(Func<SkyPatcherLayerData, T> use, CancellationToken ct = default) => _assetLayers.SkyPatcherLayer(use, ct: ct);
     public NifInspectBatchData NifInspect(IReadOnlyList<string> relPaths, string? sourceProvider) => _assetLayers.NifInspect(relPaths, sourceProvider);
     public NifSetResult NifSet(string relPath, IReadOnlyList<NifSetOp> ops, string? sourceProvider, string? patchName, string? into, bool inPlace, bool acknowledge)
         => _assetLayers.NifSet(relPath, ops, sourceProvider, patchName, into, inPlace, acknowledge);
@@ -341,6 +341,7 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
                                        Func<IMajorRecordGetter, FormKey, IMajorRecordGetter?>? heldParent = null)
         => _reads.ResolveReadOn(q, fk, plugin, fields, conflictTree, depth, resolveNames, linkMemo, containerHint, depths, session, prefetched, countFields, heldParent);
     internal RecordSummary ResolveSummaryOn(CrossQueryOutcome q, FormKey fk) => _reads.ResolveSummaryOn(q, fk);
+    internal IReadOnlyList<RecordSummary>? FillSummaries(CrossQueryOutcome q, CancellationToken ct) => _reads.FillSummaries(q, ct);
     public IReadOnlyList<ReadOutcome> ResolveBatch(IReadOnlyList<string> formids, IReadOnlyList<string>? fields, bool conflictTree, int depth = 1,
                                                    bool resolveNames = false, string? plugin = null,
                                                    string? containerHint = ReadEngine.DepthExpandHint,
@@ -403,8 +404,9 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
         => _reads.WalkForwardBatch(seeds, seedPaths, follow, depth, maxNodes, exclusions, demand, out refusal, out epoch, ct, wantCycles, through, leftOut);
     internal IReadOnlyList<RecordReads.InfoOrderRow> InfoOrderBatch(IReadOnlyList<string> formids, ArtifactDemand? demand,
                                                                    out string? refusal, out OrderStamp? epoch,
-                                                                   RecordReads.PoleInfo? foldArm = null, RecordReads.FoldFacts? foldFacts = null)
-        => _reads.InfoOrderBatch(formids, demand, out refusal, out epoch, foldArm, foldFacts);
+                                                                   RecordReads.PoleInfo? foldArm = null, RecordReads.FoldFacts? foldFacts = null,
+                                                                   CancellationToken ct = default)
+        => _reads.InfoOrderBatch(formids, demand, out refusal, out epoch, foldArm, foldFacts, ct);
     public CrossQueryOutcome CrossQuery(IReadOnlyList<string>? typeSet, IReadOnlyList<FormKey>? references, string? editoridContains,
                                         bool conflictsOnly, IReadOnlyList<string>? plugins, IReadOnlyList<string>? where, int limit,
                                         bool definedIn = false, string? groupBy = null, int offset = 0, string? whereSource = null,
@@ -425,7 +427,10 @@ public sealed partial class LoadOrderService : IDisposable, IAssetHost, ICheckHo
         => _reads.OffOrderQuery(pole, typeSet, references, editoridContains, scopePlugins, definedIn, where, limit, groupBy, offset,
                                 formidSet, artifactDemands, pinnedView, referencesNone, ct);
     public EffectChainResult ResolveEffectChain(FormKey mgef, IReadOnlyList<string>? typesNarrow, int limit)
-        => _reads.ResolveEffectChain(mgef, typesNarrow, limit);
+        => _reads.ResolveEffectChains(new[] { mgef }, typesNarrow, limit)[0];
+    public IReadOnlyList<EffectChainResult> ResolveEffectChains(IReadOnlyList<FormKey> mgefs, IReadOnlyList<string>? typesNarrow, int limit,
+                                                                CancellationToken ct = default)
+        => _reads.ResolveEffectChains(mgefs, typesNarrow, limit, ct);
 
     internal RecordReads ReadArea => _reads;   // the reads area instance, for tests that set its seams
 
