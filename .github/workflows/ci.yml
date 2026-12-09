@@ -59,7 +59,7 @@ jobs:
       # Every guard is an xUnit test in this project.
       - name: Tests — the 2.0 guard project (dotnet test)
         if: ${{ !cancelled() }}
-        run: dotnet test src/housecarl-mcp-tests --configuration Release --no-build --logger "trx;LogFileName=guards.trx"
+        run: dotnet test src/housecarl-mcp-tests --configuration Release --no-build --logger "trx;LogFileName=guards.trx" --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type none
 
       # `dotnet test` exits 0 when it selects NOTHING — measured. So a filter added later (a new tier, a typo)
       # can take every guard out of CI and leave the step green with no signal. This reads the run's own trx
@@ -129,3 +129,13 @@ jobs:
           path: release/houseCARL-*-linux-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+      # --blame-hang above kills a test run stuck for 10 minutes and writes a Sequence_*.xml naming the
+      # test that was running; this keeps it. No dump (type none): the sequence file names the test.
+      - name: Tests — upload the hang blame file
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-blame-linux
+          path: src/housecarl-mcp-tests/TestResults/**/Sequence_*.xml
+          if-no-files-found: ignore

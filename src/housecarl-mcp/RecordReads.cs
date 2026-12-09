@@ -41,7 +41,7 @@ internal sealed partial class RecordReads
     public ReadOutcome ResolveRead(FormKey fk, string? plugin, IReadOnlyList<string>? fields, bool conflictTree, int depth = 1,
                                    bool resolveNames = false, LinkMemo? linkMemo = null,
                                    string? containerHint = ReadEngine.DepthExpandHint,
-                                   IReadOnlyList<int>? depths = null,
+                                   IReadOnlyList<(int Depth, string[]? Tail)>? depths = null,
                                    IReadOnlyCollection<string>? countFields = null)
     {
         var resolver = _host.Resolver;
@@ -60,10 +60,11 @@ internal sealed partial class RecordReads
                             string? containerHint = ReadEngine.DepthExpandHint,
                             ChildUnionMemo? unionMemo = null,
                             LoadOrderResolver.OverlaySession? batchSession = null,
-                            IReadOnlyList<int>? depths = null,
+                            IReadOnlyList<(int Depth, string[]? Tail)>? depths = null,
                             IMajorRecordGetter? prefetched = null,
                             IReadOnlyCollection<string>? countFields = null,
-                            bool summary = false)
+                            bool summary = false,
+                            Func<IMajorRecordGetter, FormKey, IMajorRecordGetter?>? heldParent = null)
     {
         // An explicitly-requested plugin excluded this session is said so, rather than falling through to a
         // misleading "does not define this record".
@@ -118,7 +119,7 @@ internal sealed partial class RecordReads
 
         // materialise while the session (overlay) is open; the *parent hop climbs the index's containment map and
         // fetches the containing record's winner body through the same session
-        var hop = ContainmentIndex.ReadHop(view, session);
+        var hop = ContainmentIndex.ReadHop(view, session, heldParent);
         var record = ReadEngine.ReadFields(rec, fields, depth, containerHint, hop, depths);
         if (summary) record = record with { Name = ReadEngine.DisplayName(rec) };
         record = AnnotateOwnedChildContent(record, rec, view, session, fk, source, unionMemo, out var childFields, hop, countFields);   // the additive union (or the index-only note), display-only
@@ -321,19 +322,21 @@ internal sealed partial class RecordReads
                                        bool conflictTree, int depth, bool resolveNames,
                                        LinkMemo? linkMemo,
                                        string? containerHint,
-                                       IReadOnlyList<int>? depths,
+                                       IReadOnlyList<(int Depth, string[]? Tail)>? depths,
                                        LoadOrderResolver.OverlaySession? session,
                                        IMajorRecordGetter? prefetched,
-                                       IReadOnlyCollection<string>? countFields)
+                                       IReadOnlyCollection<string>? countFields,
+                                       Func<IMajorRecordGetter, FormKey, IMajorRecordGetter?>? heldParent = null)
         => q.Pin is { } p
             ? ResolveRead(p.Resolver, p.View, fk, plugin, fields, conflictTree, depth, resolveNames, linkMemo, containerHint,
-                          batchSession: session, depths: depths, prefetched: prefetched, countFields: countFields)
+                          batchSession: session, depths: depths, prefetched: prefetched, countFields: countFields,
+                          heldParent: heldParent)
               with { Stamp = p.View.Stamp, Pin = p }
             : ResolveRead(fk, plugin, fields, conflictTree, depth, resolveNames, linkMemo, containerHint, depths, countFields);
 
     /// <summary>The summary twin of <see cref="ResolveReadOn"/> — the conflicts-only lazy fill.</summary>
     internal RecordSummary ResolveSummaryOn(CrossQueryOutcome q, FormKey fk)
-        => q.Pin is { } p ? ResolveSummary(p.Resolver, p.View, fk) : ResolveSummary(fk);
+        => q.Pin is { } p ? ResolveSummary(p.Resolver, p.View, fk) with { Pin = p } : ResolveSummary(fk);
 
     /// <summary>What a folded tree carries besides its nodes: the winner's identity, and the precise owned-child
     /// tier for the whole tree — empty when the visitor stopped the walk early, since a partial tier would read as
@@ -433,11 +436,10 @@ internal sealed partial class RecordReads
     public IReadOnlyList<ReadOutcome> ResolveBatch(IReadOnlyList<string> formids, IReadOnlyList<string>? fields, bool conflictTree, int depth,
                                                    bool resolveNames, string? plugin,
                                                    string? containerHint,
-                                                   IReadOnlyList<int>? depths,
+                                                   IReadOnlyList<(int Depth, string[]? Tail)>? depths,
                                                    CancellationToken ct,
-                                                   IReadOnlyList<Type>? getterTypes,
                                                    IReadOnlyCollection<string>? countFields)
-        => ResolveBatch(formids, fields, conflictTree, depth, resolveNames, plugin, null, out _, out _, containerHint, depths, ct, getterTypes, countFields);
+        => ResolveBatch(formids, fields, conflictTree, depth, resolveNames, plugin, null, out _, out _, containerHint, depths, ct, countFields);
 
     /// <summary>The artifact-aware overload: <paramref name="artifactDemand"/> is checked against THIS capture's
     /// epoch — the same build that would answer — and a mismatch hands back <paramref name="artifactRefusal"/> and
@@ -447,9 +449,8 @@ internal sealed partial class RecordReads
                                                    bool resolveNames, string? plugin, ArtifactDemand? artifactDemand,
                                                    out string? artifactRefusal, out OrderStamp? refusalEpoch,
                                                    string? containerHint,
-                                                   IReadOnlyList<int>? depths,
+                                                   IReadOnlyList<(int Depth, string[]? Tail)>? depths,
                                                    CancellationToken ct,
-                                                   IReadOnlyList<Type>? getterTypes,
                                                    IReadOnlyCollection<string>? countFields,
                                                    bool summary = false)
     {
@@ -489,11 +490,12 @@ internal sealed partial class RecordReads
             {
                 chunkStart = start;
                 chunk = BodyPrefetch.Gather(view, batchSession, resolver.Counters, keys, start, Math.Min(start + BodyPrefetch.ChunkRows, keys.Length),
-                                            _ => plugin, getterTypes, ct);
+                                            _ => plugin, ct);
             }
             var fk = keys[i];
             var body = chunk?.Body(fk);   // the plugin is walked here, on the first row of the chunk that wants it
-            outcomes.Add(ResolveRead(resolver, view, fk, plugin, fields, conflictTree, depth, resolveNames, linkMemo, containerHint, unionMemo, batchSession, depths, body, countFields, summary)
+            outcomes.Add(ResolveRead(resolver, view, fk, plugin, fields, conflictTree, depth, resolveNames, linkMemo, containerHint, unionMemo, batchSession, depths, body, countFields, summary,
+                                     chunk is null ? null : chunk.Parent)
                          with { Stamp = view.Stamp, Pin = pin });   // the batch's one build, stamped and pinned per item
         }
         return outcomes;
@@ -582,9 +584,8 @@ internal sealed partial class RecordReads
         ArtifactDemand? artifactDemand,
         out PoleInfo? pole, out string? refusal, out OrderStamp? refusalEpoch,
         string? containerHint,
-        IReadOnlyList<int>? depths,
+        IReadOnlyList<(int Depth, string[]? Tail)>? depths,
         CancellationToken ct,
-        IReadOnlyList<Type>? getterTypes,
         IReadOnlyCollection<string>? countFields,
         bool summary = false)
     {
@@ -635,11 +636,12 @@ internal sealed partial class RecordReads
                 {
                     chunkStart = start;
                     chunk = BodyPrefetch.Gather(view, batchSession, resolver.Counters, keys, start, Math.Min(start + BodyPrefetch.ChunkRows, keys.Length),
-                                                _ => plugin, getterTypes, ct);
+                                                _ => plugin, ct);
                 }
                 var fk = keys[i];
                 var body = chunk?.Body(fk);   // the plugin is walked here, on the first row of the chunk that wants it
-                outcomes.Add(ResolveRead(resolver, view, fk, plugin, fields, false, depth, resolveNames, linkMemo, containerHint, unionMemo, batchSession, depths, body, countFields, summary)
+                outcomes.Add(ResolveRead(resolver, view, fk, plugin, fields, false, depth, resolveNames, linkMemo, containerHint, unionMemo, batchSession, depths, body, countFields, summary,
+                                         chunk is null ? null : chunk.Parent)
                              with { Stamp = view.Stamp, Pin = pin });
             }
             return outcomes;
@@ -714,9 +716,10 @@ internal sealed partial class RecordReads
                 if (summary) record = record with { Name = ReadEngine.DisplayName(rec) };
                 if (resolveNames) record = AnnotateLinks(record, view, session!, linkMemo!);
                 var winner = view.ResolveWinner(fk);                             // winner CONTEXT where the record also lives in the order
+                // No pin: an off-order body is never the copy the game loads, so it owes no shared-EditorID note.
                 results[index] = new ReadOutcome(fk, record, plugin, winner?.WinnerPlugin,
                                                  winner?.OverrideDepth ?? 0, null, null)
-                                 with { Stamp = view.Stamp, Pin = pin };
+                                 with { Stamp = view.Stamp };
             }
             return results.Select(r => r!).ToList();
         }

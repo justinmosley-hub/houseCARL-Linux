@@ -20,6 +20,7 @@ run against a real Amethyst 2.5.3 Skyrim SE install. Writing into Amethyst and P
 | json caveats and asset rows measured before they are written | The item that crossed `max_chars` was written whole; it showed on Linux because line-break width moved where items end | [`architecture/json-wire.md`](architecture/json-wire.md), `AssetSelectTests.NoCaveatOrRowPastTheFirstCrossesTheCeilingAtAnyCap` |
 | `build-plugin.ps1 -Runtime linux-x64`; `packaging/START-HERE-linux.txt`; the plugin's folder prompt names Amethyst | A Linux package from the same build script, installed through Claude Code's plugin commands | *Building and testing on Linux* below |
 | `WindowsTool` in core starts the Papyrus compiler and BSArch | They are Windows programs: on Linux they run through Wine, handed paths on its `Z:` drive | *Windows tools through Wine* below, [ADR 0008](decisions/0008-windows-tools-run-through-wine.md) |
+| A spill's reservation deletes the file it made when the lock is lost (`ResultsStore.Reserve`) | Off Windows, .NET creates a `FileShare.None` file and then locks it; a reader opening the new file in between wins the lock, and the empty file was left beside the real spill | [`architecture/output-and-artifacts.md`](architecture/output-and-artifacts.md) "The reservation is the file" |
 | Every text and json write render bounded by `max_chars` (`BatchRender.AppendSections`, `RowRoom`) | Not a Linux issue: #1016's three text renders and the six json write renders answered past their cap whenever they cut | [`architecture/render-budget.md`](architecture/render-budget.md) |
 
 ## Amethyst: the rules the backend follows
@@ -191,6 +192,13 @@ Upstream merges several pull requests a day, so the fork takes them daily, in sm
 4. A merge that conflicts pushes nothing and opens (or comments on) an issue titled "Upstream sync conflicts" naming
    the files. Merge by hand keeping both sides: upstream's change and the fork's reason for its own (the "What
    changed, and where" table above says where each fork change lives and why).
+
+**Settings the sync needs.** The workflows open pull requests and issues with the workflow's own token, which needs
+two repository settings a fork starts without: Settings > Actions > General > "Allow GitHub Actions to create and
+approve pull requests", and Settings > General > Features > Issues. Without the first, `gh pr create` fails with
+"Resource not accessible by integration". Both workflows also set `GH_REPO` to this repository: they add a git remote
+named `upstream`, and the `gh` CLI, given no repository, acts on the `upstream` remote ahead of `origin`, so every
+`gh pr` and `gh issue` call would otherwise go to Avick3110/houseCARL and be refused with that same error.
 
 The checks that catch a fork-specific break in a merge that is otherwise clean: the Linux job itself (casing, paths,
 Wine), `ManagerWordingTests` (an upstream rewording of an MO2 remedy the Amethyst table swaps), and the Amethyst tests.
